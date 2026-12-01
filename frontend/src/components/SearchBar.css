@@ -47,3 +47,8 @@
   background: rgba(245,200,66,.08); color: var(--gold);
   border: 1px solid rgba(245,200,66,.22); white-space: nowrap;
 }
+
+.filter-pill input[type="date"] {
+  background: transparent; border: 0; color: inherit; color-scheme: dark;
+  font-family: var(--f-body); font-size: .82rem; min-width: 0;
+}

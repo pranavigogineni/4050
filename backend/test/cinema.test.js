@@ -149,3 +149,44 @@ test('promotion bonus validates input, queues only active subscribers, and honor
     await fs.rm(dir, { recursive: true, force: true });
   }
 });
+
+test('final checkout reserves seats, rejects conflicts and expiry, commits once with mail, and scopes order history', async () => {
+  const { rows: [show] } = await pool.query("SELECT * FROM shows WHERE starts_at > now() AT TIME ZONE 'America/New_York' ORDER BY id DESC LIMIT 1");
+  const map = (await request(`/shows/${show.id}/seats`)).body;
+  const seat = map.seats.find(s => !s.booked && !s.held);
+  const body = { show_id: show.id, email: 'receipt@example.com', tickets: [{ seat_id: seat.id, ticket_type_id: map.ticket_types[0].id }] };
+  const { rows: [other] } = await pool.query(`INSERT INTO users(role,first_name,last_name,email,password_hash,phone_number,status)
+    VALUES('customer','Other','Viewer','other-final@example.com','unused','7065550100','ACTIVE') RETURNING id`);
+  const raw = token();
+  await pool.query("INSERT INTO user_sessions(token_hash,user_id,expires_at) VALUES($1,$2,now()+interval '1 hour')", [digest(raw),other.id]);
+  const otherCookie = `cinemax_session=${raw}`;
+  const held = await request('/checkout/payment', body, customer);
+  assert.equal(held.status, 200, JSON.stringify(held.body));
+  assert.ok(Number(held.body.total) >= Number(held.body.subtotal));
+  assert.equal((await request('/checkout/payment', body, otherCookie)).status,409);
+  const again = await request('/checkout/payment', body, customer);
+  assert.equal(again.body.selection_id, held.body.selection_id);
+  assert.equal(again.body.expires_at, held.body.expires_at);
+  const card = { card_number:'4242424242424242', card_holder_name:'Demo Viewer', expiration: `${new Date().getUTCFullYear()+2}-12` };
+  const purchase = { selection_id: held.body.selection_id, email:body.email, card };
+  assert.equal((await request('/checkout/confirm', purchase, otherCookie)).status,409);
+  assert.equal((await request('/checkout/confirm', {...purchase, card_id:999999}, customer)).status,400);
+  assert.equal((await request('/checkout/confirm', {...purchase,card:{...card,card_number:'4000000000000002'}}, customer)).status,402);
+  await pool.query("UPDATE booking_selections SET hold_expires_at=now()-interval '1 second' WHERE id=$1",[held.body.selection_id]);
+  assert.equal((await request('/checkout/confirm',purchase,customer)).status,409);
+  const renewed = await request('/checkout/payment',body,customer);
+  purchase.selection_id = renewed.body.selection_id;
+  const results = await Promise.all([request('/checkout/confirm',purchase,customer),request('/checkout/confirm',purchase,customer)]);
+  for (const result of results) assert.equal(result.status,200,JSON.stringify(result.body));
+  assert.equal(results[0].body.id,results[1].body.id);
+  const id = results[0].body.id;
+  assert.equal((await request(`/orders/${id}`,undefined,otherCookie)).status,404);
+  assert.equal((await request('/orders')).status,401);
+  const order = (await request(`/orders/${id}`,undefined,customer)).body;
+  assert.equal(order.status,'CONFIRMED'); assert.equal(order.tickets.length,1);
+  assert.equal(order.payment_status,'SIMULATED');
+  const emails = (await pool.query('SELECT encrypted_payload FROM email_outbox WHERE sent_at IS NULL')).rows.map(r=>JSON.parse(decrypt(r.encrypted_payload,'email')));
+  assert.equal(emails.filter(m=>m.subject===`CineMax order #${id} confirmed`).length,1);
+  assert.equal((await request(`/shows/${show.id}/seats`)).body.seats.find(s=>s.id===seat.id).booked,true);
+  assert.ok((await request('/orders',undefined,customer)).body.some(o=>o.id===id));
+});

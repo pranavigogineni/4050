@@ -1,13 +1,16 @@
 # CineMax 🎬
 
-**CSCI 4050/6050 · Team 5 · Sprints 1, 2 and 3**
+**CSCI 4050/6050 · Team 5 · Final demo**
 
-Sprint 2 adds registration and verification emails, login/logout, password recovery,
-profile and encrypted card management, favorites, and a protected admin portal. Sprint 3 adds movie creation, showtime scheduling,
-database seat maps, checkout through a mock payment page, and the promotion/email bonus.
-SMTP setup, admin setup, security details, and the Sprint 2 demo checklist are included below.
+CineMax is a React, Express and PostgreSQL cinema booking application. The final
+flow adds expiring seat reservations, simulated payment with saved or new cards,
+transactional booking and confirmation email, order history, and configurable AI
+recommendations. Promotions and additional admin features are out of final-demo
+scope; earlier implemented admin features remain available.
 
-CineMax is bascially our cinema booking site. It runs on React, Express, and PostgreSQL hosted on Supabase. You can browse films, search by title, filter by genre, watch trailers, try out a booking flow, and manage your account.
+Read [the final demo guide](docs/FINAL_DEMO.md) for the test paths, architectural
+walkthrough, configuration, and verification limitations. The Sprint 2/3 sections
+below retain earlier milestone context; the final guide supersedes their scope.
 
 ## Running the demo
 
@@ -27,11 +30,41 @@ or profile notification emails. Until configured, email remains in the encrypted
 delivery queue. `npm run configure:accounts --prefix backend` generates the private
 encryption key once without replacing existing settings.
 
-`npm run db:setup` creates the tables (`backend/db/migrations/`) and loads 10 movies, 6 genres, one theatre with 6 showrooms of 70 seats, and adult/child/senior ticket types. The team shares one Supabase database, so only one person needs to run it; running it again is safe. It also schedules a week of shows (2:00, 5:00 and 8:00 PM) for each now-playing movie, so re-run it if the schedule runs out. The showtimes and "Now Showing / Coming Soon" labels are sample data, not a real theater schedule. The full schema is in `schema.dbml` (paste it into dbdiagram.io).
+`npm run db:setup` creates the tables (`backend/db/migrations/`) and loads 10 movies, 6 genres, one theatre with 6 showrooms of 70 seats, and adult/child/senior ticket types. The team shares one Supabase database, so only one person needs to run it; running it again is safe. It also schedules a week of shows (2:00, 5:00 and 8:00 PM) for a rotating selection of now-playing movies on each date, so re-run it if the schedule runs out. The showtimes and "Now Showing / Coming Soon" labels are sample data, not a real theater schedule. The full schema is in `schema.dbml` (paste it into dbdiagram.io).
 
 The configure command preserves existing settings and creates a random `DATA_ENCRYPTION_KEY` only if one is missing. Keep this secret key backed up and use the same key for all servers sharing this database. Replacing it makes existing encrypted cards and pending emails unreadable. Never commit `.env`. Migrations add account tables and card metadata without replacing catalog data; `db:setup` is only necessary if the catalog has not been seeded.
 
 For separate Vite/backend development, use the existing two `npm run dev` commands and set `APP_URL=http://localhost:3000`. For the combined production build, use `APP_URL=http://localhost:5001`.
+
+## Local AI recommendations
+
+Recommendations use **Qwen3 0.6B through a local Ollama API**. No AI API key is needed.
+The launcher disables cloud features and binds to `127.0.0.1:11434`. The application
+rejects remote AI endpoints, redirects and unapproved model names. Movie preferences
+stay on this computer during inference; the existing database and email services
+still use Supabase and SMTP.
+
+After installing Ollama (`brew install ollama` on this Mac), keep this running in a
+separate terminal:
+
+    npm run ai:start --prefix backend
+
+Download the model once while that server is running:
+
+    npm run ai:pull --prefix backend
+
+Set `AI_MODEL=qwen3:0.6b` and `AI_BASE_URL=http://127.0.0.1:11434` in `backend/.env`,
+then restart CineMax. Sign in and click **Recommend movies for me** on Home.
+Model files live in `.local-ai/` and are excluded from Git and the submission ZIP.
+A missing/unavailable model produces clearly labeled fallback suggestions.
+
+    npm run demo:check --prefix backend
+    npm run test:ai --prefix frontend
+
+The preflight verifies database, SMTP authentication and live model inference without
+sending emails. The AI browser test uses an isolated database schema. For grading,
+see [the use-case evidence checklist](docs/USE_CASE_EVIDENCE.md) and
+[the presenter guide](docs/FINAL_DEMO.md).
 
 ## Developing locally
 
@@ -61,20 +94,19 @@ Development uses Node's built-in `--watch` support instead of nodemon. Use Node 
 | Home page from database | 10 movies split into Now Showing and Coming Soon, with showtimes on each card |
 | Movie details | Poster, title, genre, rating, synopsis, cast, director, showtimes |
 | Search | Case-insensitive title search that works alongside the genre filter |
-| Filters | Genre filter from the database; date filter shown but disabled (as required) |
+| Filters | Combined genre and show-date filters; dates match upcoming screenings in Eastern Time |
 | Trailers | YouTube trailers embedded on each movie page |
 | Booking | Pick a dated showtime/showroom, choose ticket categories and seats, log in, review the order and continue to the payment mockup |
 | Usability | Error and retry states, keyboard support, mobile layout |
 
-**Booking scope:** seats and prices load from PostgreSQL, and booked seats are disabled.
-Selections are kept in `sessionStorage` for the current browser tab, including across
-refreshes and login. Checkout requires a customer account and recalculates prices and
-checks booked seats on the server. The summary lets the customer confirm or change
-the order email without changing their profile. The payment page is a mockup: no
-payment, final booking, or confirmation email is created. Cross-session seat locks
-and automatic five-minute expiration are deferred to the final demo, as allowed by
-the Sprint 3 rubric. Closing the tab discards its draft. Ticket categories and prices
-come from `ticket_types` rather than hardcoded UI values.
+**Booking scope:** guests can browse and draft seats, then sign in to review their
+order. Continuing to payment reserves seats for five minutes. Checkout shows masked
+saved cards or accepts a new card for that order only. The server calculates ticket
+prices, tax and fees, rejects conflicting/expired holds, and atomically records the
+booking, tickets and encrypted confirmation email. Repeated purchase requests return
+the same order. **Payment is simulated, with no bank charge.** My orders displays
+customer-owned history and persistent confirmation pages. SMTP is needed for inbox
+delivery. Drafts persist in this browser tab through login and refresh.
 
 Trailers, posters, and fonts need an internet connection. If a poster doesn't load, a backup image appears. All trailers and artwork belong to their owners and are used here for this class project.
 

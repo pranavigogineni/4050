@@ -1,6 +1,6 @@
 import './SearchBar.css'
 
-export default function SearchBar({ search, onSearch, genre, onGenre, genres }) {
+export default function SearchBar({ search, onSearch, genre, onGenre, genres, date, onDate, rating, onRating }) {
   return (
     <div className="controls-bar glass">
       {/* ── TITLE SEARCH ── */}
@@ -10,7 +10,7 @@ export default function SearchBar({ search, onSearch, genre, onGenre, genres }) 
           className="cs-input"
           type="search"
           aria-label="Search by title"
-          placeholder="Search by title…"
+          placeholder="Search titles or “rated R”…"
           value={search}
           onChange={e => onSearch(e.target.value)}
         />
@@ -32,17 +32,20 @@ export default function SearchBar({ search, onSearch, genre, onGenre, genres }) 
         <span className="fp-arrow">▾</span>
       </div>
 
-      {/* Date filtering is outside the supplied Sprint 2 rubric. */}
-      <div className="filter-pill filter-pill-disabled" title="Date filtering is not available in this demo">
-        <span>📅</span>
-        <select disabled aria-label="Filter by show date (not available)">
-          <option>All dates</option>
-          <option>Today</option>
-          <option>This Weekend</option>
+      <div className="filter-pill">
+        <select aria-label="Filter by rating" value={rating} onChange={e => onRating(e.target.value)}>
+          <option value="">All ratings</option>
+          {['G', 'PG', 'PG-13', 'R', 'NC-17'].map(r => <option key={r} value={r}>{r}</option>)}
         </select>
         <span className="fp-arrow">▾</span>
       </div>
-      <span className="sprint-chip">Date filter coming soon</span>
+
+      <label className="filter-pill">
+        <span>📅 Show date</span>
+        <input type="date" aria-label="Filter by show date" value={date} onChange={e => onDate(e.target.value)} />
+      </label>
+      {date && <button className="btn-ghost" onClick={() => onDate('')}>All dates</button>}
+
     </div>
   )
 }

@@ -73,6 +73,15 @@ function accountRoutes(pool) {
     req.sessionHash = digest(raw);
     next();
   });
+  const optionalUser = wrap(async (req, res, next) => {
+    const raw = sessionToken(req);
+    if (raw) {
+      const { rows: [user] } = await pool.query(`SELECT u.id FROM users u JOIN user_sessions s ON s.user_id=u.id
+        WHERE s.token_hash=$1 AND s.expires_at>now() AND u.status='ACTIVE'`, [digest(raw)]);
+      req.user = user;
+    }
+    next();
+  });
   const customer = (req, res, next) => req.user.role === 'customer' ? next() : res.status(403).json({ error: 'This feature is for customer accounts.' });
   const publicUser = async (db, userId) => (await db.query(`SELECT ${PUBLIC_FIELDS} FROM users WHERE id = $1`, [userId])).rows[0];
   const notification = (db, user, detail) => enqueue(db, user.email, 'Your CineMax account was updated',
@@ -281,7 +290,7 @@ function accountRoutes(pool) {
     if (req.user.role !== 'admin') return res.status(403).json({ error: 'Administrator access is required.' });
     res.json({ sections: ['Manage Movies', 'Promotions', 'Users', 'Showtimes'] });
   });
-  router.use(require('../cinema/routes').cinemaRoutes(pool, { requireUser, customer, transaction }));
+  router.use(require('../cinema/routes').cinemaRoutes(pool, { requireUser, optionalUser, customer, transaction }));
   router.use((error, req, res, next) => {
     if (!error.status) return next(error);
     res.status(error.status).json({ error: error.message });

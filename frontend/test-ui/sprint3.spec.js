@@ -3,7 +3,7 @@ const show = { id: 42, movie_id: 1, date: '2030-05-01', time: '17:00:00', title:
 const types = [{ id: 1, name: 'Adult', price: '12.99', age_criteria: 'Ages 12–64' }, { id: 2, name: 'Child', price: '8.99', age_criteria: 'Under 12' }]
 const seats = Array.from({ length: 70 }, (_, i) => ({ id: i + 1, row_label: String.fromCharCode(65 + Math.floor(i / 10)), seat_number: i % 10 + 1, booked: i === 0 }))
 const user = { id: 1, first_name: 'Test', role: 'customer', email: 'viewer@example.com' }
-test('guest selection survives login, summary confirms email and payment stays a mockup', async ({ page }) => {
+test('guest selection survives login, summary confirms email and completes demo payment and opens order confirmation', async ({ page }) => {
   let loggedIn = false
   const errors = []; page.on('pageerror', e => errors.push(e.message))
   await page.route('**/api/**', async route => {
@@ -12,10 +12,12 @@ test('guest selection survives login, summary confirms email and payment stays a
     if (path === '/api/account/favorites') return route.fulfill({ json: [] })
     if (path === '/api/auth/login') { loggedIn = true; return route.fulfill({ json: { user } }) }
     if (path === '/api/shows/42/seats') return route.fulfill({ json: { show, seats, ticket_types: types } })
+    if (path === '/api/checkout/confirm') { expect(route.request().postDataJSON().card.card_number).toBe('4242424242424242'); return route.fulfill({ json: { id: 7 } }) }
+    if (path === '/api/orders/7') return route.fulfill({ json: { id: 7, title: show.title, showtime: '2030-05-01 17:00', showroom: show.showroom, status: 'CONFIRMED', payment_status: 'SIMULATED', tickets: [{ seat: 'A2', type: 'Adult', price: '12.99' }], subtotal: '12.99', sales_tax: '1.04', booking_fee: '1.50', total_price: '15.53' } })
     if (path.startsWith('/api/checkout/')) {
       const body = route.request().postDataJSON()
       expect(body.tickets).toEqual([{ seat_id: 2, ticket_type_id: 1 }])
-      return route.fulfill({ json: { show, tickets: [{ seat_id: 2, seat: 'A2', type: 'Adult', price: '12.99' }], subtotal: '12.99', email: body.email || user.email, mock: true } })
+      return route.fulfill({ json: { show, tickets: [{ seat_id: 2, seat: 'A2', type: 'Adult', price: '12.99' }], subtotal: '12.99', sales_tax: '1.04', booking_fee: '1.50', total: '15.53', selection_id: 1, expires_at: new Date(Date.now()+300000).toISOString(), cards: [], email: body.email || user.email, mock: true } })
     }
     return route.fulfill({ status: 404, json: { error: path } })
   })
@@ -39,11 +41,15 @@ test('guest selection survives login, summary confirms email and payment stays a
   await expect(page.getByRole('cell', { name: 'A2', exact: true })).toBeVisible()
   await page.getByLabel('Confirmation email').fill('other@example.com')
   await page.getByRole('button', { name: 'Confirm and continue to payment' }).click()
-  await expect(page.getByRole('heading', { name: 'Payment mockup' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Payment', exact: true })).toBeVisible()
   await expect(page.getByText('other@example.com', { exact: true })).toBeVisible()
-  await expect(page.getByRole('button', { name: /Pay now/ })).toBeDisabled()
+  await page.getByLabel('Card number', { exact: true }).fill('4242424242424242')
+  await page.getByLabel('Cardholder name').fill('Demo Viewer')
+  await page.getByLabel('Expiration month').fill('2030-12')
+  await page.getByRole('button', { name: /Confirm demo booking/ }).click()
+  await expect(page.getByRole('heading', { name: 'Order confirmation' })).toBeVisible()
   await page.reload()
-  await expect(page.getByText('other@example.com', { exact: true })).toBeVisible()
+  await expect(page.getByText('Order #7 · CONFIRMED')).toBeVisible()
   await page.screenshot({ path: '/tmp/cinemax-sprint3-payment.png', fullPage: true })
   expect(errors).toEqual([])
 })

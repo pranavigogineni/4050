@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { fetchMovies, fetchGenres } from '../api/movies'
+import Recommendations from '../components/Recommendations'
 import SearchBar from '../components/SearchBar'
 import MovieCard from '../components/MovieCard'
 import LoadError from '../components/LoadError'
@@ -11,6 +12,8 @@ export default function HomePage() {
   const [movies,  setMovies]  = useState([])
   const [genres,  setGenres]  = useState([])
   const [search,  setSearch]  = useState('')
+  const [rating, setRating] = useState('')
+  const [date, setDate] = useState('')
   const [genre,   setGenre]   = useState('')
   const [loading, setLoading] = useState(true)
 
@@ -31,17 +34,17 @@ export default function HomePage() {
     let active = true
     setLoading(true)
     setError('')
-    fetchMovies({ search: search.trim(), genre }).then(data => {
+    fetchMovies({ search: search.trim(), genre, date, rating }).then(data => {
       if (active) { setMovies(data); setLoading(false) }
     }).catch(() => {
       if (active) { setError('Unable to load movies. Please try again.'); setLoading(false) }
     })
     return () => { active = false }
-  }, [search, genre, attempt])
+  }, [search, genre, date, rating, attempt])
 
   const running = movies.filter(m => m.status === 'running')
   const coming  = movies.filter(m => m.status === 'coming_soon')
-  const isFiltered = search.trim() || genre
+  const isFiltered = search.trim() || genre || date || rating
 
   return (
     <div className="home-page">
@@ -78,11 +81,15 @@ export default function HomePage() {
         </div>
       </section>
 
+      {!isFiltered && <Recommendations />}
+
       {/* ── SEARCH + FILTER ──────────────────────────────────────── */}
       <SearchBar
         search={search} onSearch={setSearch}
         genre={genre}   onGenre={setGenre}
         genres={genres}
+        date={date} onDate={setDate}
+        rating={rating} onRating={setRating}
       />
 
       {genreError && <div className="load-error" role="alert">{genreError}
@@ -98,15 +105,18 @@ export default function HomePage() {
           <div className="section-hdr">
             <div className="sh-pip sh-pip-blue" />
             <h2 className="sh-title">
-              {search ? `Results for "${search}"` : `${genre} movies`}
+              {search ? `Results for "${search}"` : genre ? `${genre} movies` : rating ? `${rating}-rated movies` : 'Movies'}
             </h2>
             <span className="sh-count">{movies.length}</span>
+            {rating && <span>Rating: {rating}</span>}
+            {date && <span>Showing {date} · Eastern Time</span>}
           </div>
           {movies.length === 0 ? (
             <div className="no-results">
               <div className="nr-icon">🎞️</div>
-              <h3>No results found for "{search || genre}"</h3>
-              <p>Try a different keyword or remove the filter.</p>
+              <h3>{date ? `No matching upcoming screenings on ${date}` : `No results found for "${search || genre || rating}"`}</h3>
+              <p>{date ? 'Choose another show date or clear the filters. Only scheduled screenings that have not started are listed.' : 'Try a different keyword or remove the filter.'}</p>
+              {date && <button className="btn-ghost" onClick={() => { setDate(''); setGenre(''); setSearch(''); setRating('') }}>Clear filters</button>}
             </div>
           ) : (
             <div className="movie-grid">

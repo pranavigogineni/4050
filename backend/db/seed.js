@@ -145,7 +145,8 @@ async function insertCatalog(client) {
   }
 }
 
-// Schedules each now-playing movie three times a day in its own showroom, starting today
+// Rotates half the now-playing movies each day, using a stable calendar-day offset.
+// Each scheduled movie has three screenings in its assigned showroom, starting today
 // in the theatre's time zone. Slots that are already taken are skipped.
 async function scheduleShows(client, { days, timezone }) {
   const { rows: rooms } = await client.query('SELECT id FROM showrooms ORDER BY id');
@@ -162,23 +163,45 @@ async function scheduleShows(client, { days, timezone }) {
       `INSERT INTO shows (movie_id, showroom_id, show_date, show_time, duration)
        SELECT $1, $2, (now() AT TIME ZONE $3)::date + day, start_time, $4
        FROM generate_series(0, $5::int - 1) AS day, unnest($6::time[]) AS start_time
+       WHERE mod(mod((now() AT TIME ZONE $3)::date + day - DATE '2026-01-01' - $7::int, $8::int) + $8::int, $8::int) < $9::int
        ON CONFLICT DO NOTHING`,
-      [movie.id, rooms[index % rooms.length].id, timezone, duration, days, SHOW_TIMES]);
+      [movie.id, rooms[index % rooms.length].id, timezone, duration, days, SHOW_TIMES, index, movies.length, Math.ceil(movies.length / 2)]);
     added += rowCount;
   }
   return added;
 }
 
-async function seed(pool, { days = 7, timezone = THEATRE_TIMEZONE } = {}) {
+async function seed(pool, { days = 7, timezone = THEATRE_TIMEZONE, varyExisting = false } = {}) {
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
     await client.query('SELECT pg_advisory_xact_lock($1)', [SEED_LOCK_ID]);
     const { rows: [{ count }] } = await client.query('SELECT count(*)::int AS count FROM movies');
     if (count === 0) await insertCatalog(client);
+    let showsRemoved = 0;
+    if (varyExisting) {
+      const { rows: movies } = await client.query("SELECT id,title FROM movies WHERE status='NOW_PLAYING' ORDER BY id");
+      const { rows: rooms } = await client.query('SELECT id FROM showrooms ORDER BY id');
+      for (const [index, movie] of movies.entries()) {
+        // Only reconcile recognizable sample slots, never custom films or booked/held shows.
+        if (!RUNTIMES.has(movie.title) || !rooms.length) continue;
+        const { rows: candidates } = await client.query(`SELECT id FROM shows WHERE movie_id=$1 AND showroom_id=$2
+          AND duration=$3 AND show_time=ANY($4::time[]) AND starts_at>now() AT TIME ZONE $5
+          AND show_date < (now() AT TIME ZONE $5)::date + $6::int
+          AND mod(mod(show_date - DATE '2026-01-01' - $7::int,$8::int)+$8::int,$8::int) >= $9::int
+          ORDER BY id FOR UPDATE`, [movie.id,rooms[index % rooms.length].id,RUNTIMES.get(movie.title),SHOW_TIMES,
+          timezone,days,index,movies.length,Math.ceil(movies.length / 2)]);
+        const result = await client.query(`DELETE FROM shows s WHERE s.id=ANY($1::int[])
+          AND NOT EXISTS(SELECT 1 FROM bookings b WHERE b.show_id=s.id)
+          AND NOT EXISTS(SELECT 1 FROM tickets t WHERE t.show_id=s.id)
+          AND NOT EXISTS(SELECT 1 FROM booking_selections bs WHERE bs.show_id=s.id AND bs.hold_expires_at>clock_timestamp())`,
+          [candidates.map(s => s.id)]);
+        showsRemoved += result.rowCount;
+      }
+    }
     const showsAdded = await scheduleShows(client, { days, timezone });
     await client.query('COMMIT');
-    return { catalogSeeded: count === 0, showsAdded };
+    return { catalogSeeded: count === 0, showsAdded, showsRemoved };
   } catch (error) {
     await client.query('ROLLBACK');
     throw error;
@@ -189,10 +212,10 @@ async function seed(pool, { days = 7, timezone = THEATRE_TIMEZONE } = {}) {
 
 if (require.main === module) {
   const pool = createPool();
-  seed(pool)
-    .then(({ catalogSeeded, showsAdded }) => {
+  seed(pool, { varyExisting: process.argv.includes('--vary-existing') })
+    .then(({ catalogSeeded, showsAdded, showsRemoved }) => {
       console.log(catalogSeeded ? `Seeded ${MOVIES.length} movies.` : 'Catalog already present; left unchanged.');
-      console.log(`Scheduled ${showsAdded} new shows.`);
+      console.log(`Scheduled ${showsAdded} new shows; removed ${showsRemoved} unused sample screenings.`);
     })
     .catch(error => { console.error(error.message); process.exitCode = 1; })
     .finally(() => pool.end());

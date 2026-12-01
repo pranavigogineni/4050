@@ -38,9 +38,9 @@ export function ProfileFields({ value, setValue }) {
     <label className="check-field"><input type="checkbox" checked={value.subscribed_to_promotions} onChange={e => setValue({ ...value, subscribed_to_promotions: e.target.checked })} />Send me movie news and promotions</label>
   </>
 }
-export function CardFields({ value, setValue }) {
+export function CardFields({ value, setValue, transient = false }) {
   return <>
-    <p className="form-help">Your card number is encrypted before storage. Only the last four digits are displayed. We never store a security code.</p>
+    <p className="form-help">{transient ? "This checkout does not save your card number or a security code." : "Your card number is encrypted before storage. Only the last four digits are displayed. We never store a security code."}</p>
     <div className="form-grid">
       <Field name="card_number" label="Card number" inputMode="numeric" autoComplete="cc-number" maxLength={30} required value={value.card_number} onChange={v => setValue({ ...value, card_number: v })} />
       <Field name="card_holder_name" label="Cardholder name" autoComplete="cc-name" maxLength={100} required value={value.card_holder_name} onChange={v => setValue({ ...value, card_holder_name: v })} />

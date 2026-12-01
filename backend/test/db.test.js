@@ -82,8 +82,8 @@ test('API serves the seeded catalog with search, filters and showtimes', async t
   for (const movie of movies.body) {
     const running = movie.status === 'running';
     assert.deepEqual(movie.showtimes, running ? ['2:00 PM', '5:00 PM', '8:00 PM'] : []);
-    // At least the six days after today are fully scheduled.
-    assert.ok(running ? movie.shows.length >= 18 : movie.shows.length === 0);
+    // Each movie appears on at least three of the next seven dates.
+    assert.ok(running ? movie.shows.length >= 6 : movie.shows.length === 0);
     for (const show of movie.shows) {
       assert.match(show.date, /^\d{4}-\d{2}-\d{2}$/);
       assert.ok(movie.showtimes.includes(show.time));
@@ -95,6 +95,29 @@ test('API serves the seeded catalog with search, filters and showtimes', async t
     assert.deepEqual(detail.body.showtimes, movie.showtimes);
   }
 
+  const dates = [...new Set(movies.body.flatMap(m => m.shows.map(s => s.date)))].sort();
+  const lineups = dates.map(date => movies.body.filter(m => m.shows.some(s => s.date === date)).map(m => m.id).join(','));
+  assert.ok(new Set(lineups).size > 1, 'Different dates must have different demo lineups');
+  const day = dune.shows[dune.shows.length - 1].date;
+  const dated = await server.get(`/movies?search=DUNE&genre=sci-fi&date=${day}`);
+  assert.equal(dated.status, 200);
+  assert.equal(dated.body.length, 1);
+  assert.ok(dated.body[0].shows.length > 0);
+  assert.ok(dated.body[0].shows.every(show => show.date === day));
+  assert.deepEqual((await server.get('/movies?date=2000-01-01')).body, []);
+  for (const dateQuery of ['2030-02-30', 'invalid', '2030-13-01', '0000-01-01', '2030-01-01&date=2030-01-02']) {
+    assert.equal((await server.get(`/movies?date=${dateQuery}`)).status, 400);
+  }
+  for (const query of ['rating=R','search=R','search=rated%20r%20movies','search=R-rated%20movies']) {
+    const result = await server.get(`/movies?${query}`);
+    assert.equal(result.status,200);
+    assert.ok(result.body.length>0);
+    assert.ok(result.body.every(movie=>movie.rating==='R'));
+  }
+  assert.deepEqual((await server.get('/movies?search=Dune&rating=R')).body,[]);
+  assert.ok((await server.get('/movies?rating=PG-13')).body.every(movie=>movie.rating==='PG-13'));
+  assert.equal((await server.get('/movies?rating=invalid')).status,400);
+  assert.equal((await server.get('/movies?rating=R&rating=PG')).status,400);
   assert.equal((await server.get('/movies?search=uNe')).body.length, 1);
   const actions = (await server.get('/movies?genre=aCtIoN')).body;
   assert.equal(actions.length, 4);
@@ -124,7 +147,7 @@ test('API serves the seeded catalog with search, filters and showtimes', async t
 
 test('re-running the seed keeps edits and adds no duplicates', async () => {
   await pool.query("UPDATE movies SET title = 'Dune: Part Three' WHERE title = 'Dune: Part Two'");
-  assert.deepEqual(await seed(pool), { catalogSeeded: false, showsAdded: 0 });
+  assert.deepEqual(await seed(pool), { catalogSeeded: false, showsAdded: 0, showsRemoved: 0 });
   const { rows: [counts] } = await pool.query(
     `SELECT (SELECT count(*)::int FROM movies) AS movies,
             (SELECT count(*)::int FROM showrooms) AS showrooms,

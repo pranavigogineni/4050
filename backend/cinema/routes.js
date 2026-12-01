@@ -1,4 +1,4 @@
-// Sprint 3 application layer. Reservations are session-local until final-demo checkout.
+// HTTP controllers for the cinema catalog and checkout application services.
 const express = require('express');
 const { fail } = require('../accounts/security');
 const validate = require('../accounts/validation');
@@ -30,7 +30,7 @@ function schedule(body) {
   if (typeof body.show_time !== 'string' || !/^([01]\d|2[0-3]):[0-5]\d$/.test(body.show_time)) fail('Enter a valid show time.');
   return [day, body.show_time, integer(Number(body.duration), 'duration (1–600 minutes)', 600)];
 }
-function cinemaRoutes(pool, { requireUser, customer, transaction }) {
+function cinemaRoutes(pool, { requireUser, optionalUser, customer, transaction }) {
   const router = express.Router();
   const admin = (req, res, next) => req.user.role === 'admin' ? next() : res.status(403).json({ error: 'Administrator access is required.' });
   router.get('/admin/catalog', requireUser, admin, wrap(async (req, res) => {
@@ -123,21 +123,24 @@ function cinemaRoutes(pool, { requireUser, customer, transaction }) {
       throw error;
     }
   }));
-  async function showData(id) {
-    const { rows: [show] } = await pool.query(`SELECT s.id,s.movie_id,s.showroom_id,s.show_date::text AS date,s.show_time::text AS time,
+  async function showData(id, db = pool, customerId = null) {
+    const { rows: [show] } = await db.query(`SELECT s.id,s.movie_id,s.showroom_id,s.show_date::text AS date,s.show_time::text AS time,
       s.duration,m.title,m.poster_image_url AS poster,r.name AS showroom FROM shows s
       JOIN movies m ON m.id=s.movie_id JOIN showrooms r ON r.id=s.showroom_id
       WHERE s.id=$1 AND s.starts_at > now() AT TIME ZONE $2`, [id, THEATRE_TIMEZONE]);
     if (!show) fail('This showtime is not available. Please select a listed showtime.', 404);
-    const { rows: seats } = await pool.query(`SELECT s.id,s.row_label,s.seat_number,
-      EXISTS(SELECT 1 FROM tickets t WHERE t.show_id=$1 AND t.seat_id=s.id AND NOT t.cancelled) AS booked
-      FROM seats s WHERE s.showroom_id=$2 ORDER BY s.row_label,s.seat_number`, [id, show.showroom_id]);
-    const { rows: ticket_types } = await pool.query('SELECT id,name,age_criteria,price FROM ticket_types ORDER BY id');
+    const { rows: seats } = await db.query(`SELECT s.id,s.row_label,s.seat_number,
+      EXISTS(SELECT 1 FROM tickets t WHERE t.show_id=$1 AND t.seat_id=s.id AND NOT t.cancelled) AS booked,
+      EXISTS(SELECT 1 FROM selected_seats ss JOIN booking_selections bs ON bs.id=ss.selection_id
+        WHERE ss.show_id=$1 AND ss.seat_id=s.id AND bs.hold_expires_at>now()
+        AND ($3::int IS NULL OR bs.customer_id IS DISTINCT FROM $3)) AS held
+      FROM seats s WHERE s.showroom_id=$2 ORDER BY s.row_label,s.seat_number`, [id, show.showroom_id, customerId]);
+    const { rows: ticket_types } = await db.query('SELECT id,name,age_criteria,price FROM ticket_types ORDER BY id');
     return { show, seats, ticket_types };
   }
-  router.get('/shows/:id/seats', wrap(async (req, res) => res.json(await showData(integer(Number(req.params.id), 'showtime')))));
-  async function summary(body) {
-    const data = await showData(integer(body.show_id, 'showtime'));
+  router.get('/shows/:id/seats', optionalUser, wrap(async (req, res) => res.json(await showData(integer(Number(req.params.id), 'showtime'), pool, req.user?.id))));
+  async function summary(body, db = pool, customerId = null) {
+    const data = await showData(integer(body.show_id, 'showtime'), db, customerId);
     if (!Array.isArray(body.tickets) || !body.tickets.length || body.tickets.length > data.seats.length) fail('Choose one ticket for each selected seat.');
     const seen = new Set();
     let subtotal = 0;
@@ -146,21 +149,35 @@ function cinemaRoutes(pool, { requireUser, customer, transaction }) {
       const seat = data.seats.find(s => s.id === item.seat_id);
       const type = data.ticket_types.find(t => t.id === item.ticket_type_id);
       if (!seat || !type || seen.has(seat.id)) fail('Choose distinct seats in this showroom and valid ticket types.');
+      if (seat.held) fail(`Seat ${seat.row_label}${seat.seat_number} is temporarily reserved. Please choose another seat.`, 409);
       if (seat.booked) fail(`Seat ${seat.row_label}${seat.seat_number} is already booked. Please choose another seat.`, 409);
       seen.add(seat.id);
       const cents = Math.round(Number(type.price) * 100);
       subtotal += cents;
       return { seat_id: seat.id, seat: `${seat.row_label}${seat.seat_number}`, ticket_type_id: type.id, type: type.name, price: (cents / 100).toFixed(2) };
     });
-    return { show: data.show, tickets, subtotal: (subtotal / 100).toFixed(2) };
+    const { rows: [pricing] } = await db.query('SELECT online_booking_fee,tax_rate FROM theatres');
+    const tax = Math.round(subtotal * Number(pricing.tax_rate));
+    const fee = Math.round(Number(pricing.online_booking_fee) * 100);
+    const money = cents => (cents / 100).toFixed(2);
+    return { show: data.show, tickets, subtotal: money(subtotal), sales_tax: money(tax), booking_fee: money(fee), total: money(subtotal + tax + fee) };
   }
   router.post('/checkout/summary', requireUser, customer, wrap(async (req, res) => {
-    res.json({ ...await summary(req.body || {}), email: req.user.email });
+    res.json({ ...await summary(req.body || {}, pool, req.user.id), email: req.user.email });
   }));
+  const { CheckoutFacade } = require('../checkout/facade');
+  const checkout = new CheckoutFacade(pool, transaction, summary);
   router.post('/checkout/payment', requireUser, customer, wrap(async (req, res) => {
-    const email = validate.email(req.body?.email);
-    res.json({ ...await summary(req.body || {}), email, mock: true });
+    res.json(await checkout.hold(req.user, req.body || {}));
   }));
+  router.post('/checkout/confirm', requireUser, customer, wrap(async (req, res) => {
+    res.json(await checkout.purchase(req.user, req.body || {}));
+  }));
+  router.get('/orders', requireUser, customer, wrap(async (req, res) => res.json(await checkout.orders(req.user))));
+  router.get('/orders/:id', requireUser, customer, wrap(async (req, res) => res.json(await checkout.orders(req.user, req.params.id))));
+  const { OllamaRecommendationService } = require('../recommendations/service');
+  const recommendations = new OllamaRecommendationService(pool);
+  router.get('/recommendations', requireUser, customer, wrap(async (req, res) => res.json(await recommendations.recommend(req.user.id))));
   return router;
 }
 module.exports = { cinemaRoutes };

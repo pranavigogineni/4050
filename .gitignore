@@ -9,3 +9,7 @@ cesrepo-sprint*.zip
 
 frontend/test-results/
 frontend/playwright-report/
+
+cesrepo-final.zip
+
+.local-ai/

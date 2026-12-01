@@ -12,7 +12,10 @@
     "make-admin": "node scripts/make-admin.js",
     "db:setup": "npm run migrate && npm run seed",
     "test": "node --test",
-    "demo:booked-seat": "node scripts/demo-booked-seat.js"
+    "demo:booked-seat": "node scripts/demo-booked-seat.js",
+    "demo:check": "node scripts/demo-check.js",
+    "ai:start": "node scripts/local-ai.js serve",
+    "ai:pull": "node scripts/local-ai.js pull"
   },
   "dependencies": {
     "cors": "^2.8.5",

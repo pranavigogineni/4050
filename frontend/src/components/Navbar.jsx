@@ -43,6 +43,7 @@ export default function Navbar() {
         </button>
         {!loading && (user ? <>
           {user.role === 'admin' && <button className="nav-link" onClick={() => navigate('/admin')}>Admin</button>}
+          {user.role === 'customer' && <button className="nav-link" onClick={() => navigate('/orders')}>My orders</button>}
           <button className="nav-link" onClick={() => navigate('/profile')}>My profile</button>
           <button className="nav-link" onClick={signOut} disabled={busy}>{busy ? 'Logging out…' : 'Log out'}</button>
         </> : <>
