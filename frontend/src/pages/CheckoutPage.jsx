@@ -56,12 +56,12 @@ export default function CheckoutPage({ payment = false }) {
       {payment ? <><p>Confirmation email: <strong>{order.email}</strong></p>
         <p role="status">{remaining ? `Seats reserved for ${Math.floor(remaining / 60)}:${String(remaining % 60).padStart(2, '0')}` : 'Reservation expired. Return to seat selection to start again.'}</p>
         <form onSubmit={purchase}>
-          <h2>Payment card</h2><p>Demo payment only. Use test card 4242 4242 4242 4242, a future expiration, and any cardholder name.</p>
+          <h2>Payment card</h2>
           {order.cards?.length > 0 && <label className="account-field"><span>Choose a payment card</span><select aria-label="Choose a payment card" value={cardId} onChange={e => setCardId(e.target.value)}>
             {order.cards.map(c => <option key={c.id} value={c.id}>•••• {c.last_four} — {c.card_holder_name} — {c.expiration}</option>)}
             <option value="">Use another card</option></select></label>}
           {!cardId && <><p>This card is used for this checkout only and is not saved.</p><CardFields transient value={card} setValue={setCard} /></>}
-          <button className="btn-primary" disabled={busy || !remaining}>{busy ? 'Confirming…' : `Confirm demo booking — $${order.total}`}</button>
+          <button className="btn-primary" disabled={busy || !remaining}>{busy ? 'Confirming…' : 'Confirm Booking'}</button>
         </form><Link to={`/checkout/${showId}`}>Back to order summary</Link></> :
         <form onSubmit={confirm}><Field label="Confirmation email" type="email" maxLength={254} required value={email} onChange={setEmail} /><p className="form-help">Confirm your account email or enter a different address for this order. Your profile email stays the same.</p><button className="btn-primary" disabled={busy}>{busy ? 'Checking your order…' : 'Confirm and continue to payment'}</button></form>}
       <div className="form-links"><Link to={`/booking/${order.show.movie_id}/${showId}`}>Change seats or tickets</Link></div>
