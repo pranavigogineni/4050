@@ -5,12 +5,8 @@
 CineMax is a React, Express and PostgreSQL cinema booking application. The final
 flow adds expiring seat reservations, simulated payment with saved or new cards,
 transactional booking and confirmation email, order history, and configurable AI
-recommendations. Promotions and additional admin features are out of final-demo
+recommendations. Promotions and additional admin features are out of final demo
 scope; earlier implemented admin features remain available.
-
-Read [the final demo guide](docs/FINAL_DEMO.md) for the test paths, architectural
-walkthrough, configuration, and verification limitations. The Sprint 2/3 sections
-below retain earlier milestone context; the final guide supersedes their scope.
 
 ## Running the demo
 
@@ -139,32 +135,6 @@ Port 587 uses STARTTLS. For port 465, set `SMTP_SECURE=true`. Use a provider-app
 
 Account creation and profile changes commit an encrypted email to `email_outbox` in the same database transaction. A worker delivers it over SMTP, retries failures with backoff, and removes the encrypted message after delivery. Missing SMTP configuration leaves emails queued and prints a startup notice. Delivery is at least once: if the provider accepts a message but the database acknowledgement fails, the worker may retry it. No card numbers or passwords appear in email.
 
-## Demo checklist
-
-| Requirement | Demonstration |
-| --- | --- |
-| Registration and status | Sign up with required fields; try malformed email, phone, weak/mismatched passwords, incomplete address, invalid/expired card, and duplicate email. New accounts are `INACTIVE` and cannot log in. |
-| Confirmation email | Open the real verification email and click **Verify email**. The account becomes `ACTIVE`. Reused or expired links fail; resend replaces earlier links. |
-| Login validation | Try wrong credentials, inactive and suspended accounts, then a verified account. Customer lands on the catalog; administrator lands on `/admin`. |
-| Admin prototype | The protected portal includes Manage Movies, Promotions, Users and Showtimes; movie creation, showtime scheduling, and promotion creation are functional; Users explains its scope. |
-| Forgot password | Request a reset email, follow its link, and enter matching new passwords. Old passwords and existing sessions stop working. Links expire after 30 minutes and work once. |
-| Logout | Use **Log out**; refreshing or revisiting `/profile` requires login. The server deletes the session, not just browser state. |
-| Profile | Edit name, phone, the single home address, or promotional subscription. Reload to verify persistence and check the notification email. Email is read-only and API updates to it are rejected. |
-| Payment cards | Add, edit and remove cards. Only masked numbers are returned. Add three, then verify a fourth is rejected. The API also enforces ownership and concurrent limits. |
-| Favorites | Tap a heart on a catalog card or detail page. View saved movies in My profile, reload to verify persistence, follow a movie link, or remove a favorite. |
-| Change password | Supply an incorrect current password, then the correct one. Successful change revokes every session and sends a notification email. |
-| Usability | Required fields are marked; forms show errors, progress and confirmation. Pages adapt to mobile widths and controls have keyboard focus and accessible labels. |
-
-### Demonstrating the administrator role
-
-Register an account and verify its email normally. Then a trusted operator runs:
-
-```sh
-npm run make-admin --prefix backend -- verified-email@example.com
-```
-
-Log in again. The script promotes only an existing active account and invalidates its sessions. There are no hardcoded admin credentials, public role change endpoints, or admin registration options. Movie creation and showtime scheduling are implemented. Movie edit/delete and user management are not required for Sprint 3; the promotion creation and subscriber-email bonus is implemented.
-
 ## Security behavior
 
 - Passwords use per password random salts and Node's `scrypt` (`N=32768`, `r=8`, `p=3`); passwords are never returned or emailed.
@@ -176,13 +146,3 @@ Log in again. The script promotes only an existing active account and invalidate
 - SQL is parameterized. Users cannot modify their email, role or status through profile updates. Card access is scoped by owner; favorites are unique per customer/movie.
 - New tables enable row-level security to block direct anonymous Supabase REST access, matching the existing architecture.
 - In production use HTTPS with `NODE_ENV=production` and an HTTPS `APP_URL`. Configure a trusted reverse proxy deliberately if adding one; the server does not blindly trust forwarded client IPs.
-
-## Database certificate verification
-
-Download the server root certificate from **Supabase → Database settings → SSL configuration** and set `DB_SSL_CA_FILE` in `backend/.env` to its location. Relative paths resolve from `backend/`. For example:
-
-```dotenv
-DB_SSL_CA_FILE=certs/supabase-root.crt
-```
-
-Supplying this file enables certificate verification in development. Production always requires verified TLS for remote databases and fails closed if the certificate cannot be verified. Without a certificate configured, the existing development connection remains encrypted but does not authenticate the database server. The audit confirmed this project's certificate chain needs a supplied CA; do not mark this configuration check complete until the teammate supplies it. See [Supabase's SSL instructions](https://supabase.com/docs/guides/database/connecting-to-postgres#ssl).
